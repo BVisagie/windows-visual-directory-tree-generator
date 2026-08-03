@@ -43,6 +43,10 @@
 .PARAMETER OpenWhenDone
     Open generated file report(s) after a successful run.
 
+.PARAMETER Force
+    Allow overwriting existing output files without prompting.
+    Required for non-interactive runs when a target file already exists.
+
 .EXAMPLE
     pwsh -File .\src\Generate-DirectoryTree.ps1
     Starts the guided setup wizard (or double-click Generate-DirectoryTree.bat).
@@ -53,6 +57,10 @@
 .EXAMPLE
     pwsh -File .\src\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Console -NonInteractive
     Prints the tree to the console without writing any files.
+
+.EXAMPLE
+    pwsh -File .\src\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Text -NonInteractive -Force
+    Overwrites an existing output file without prompting.
 
 .NOTES
     Requires : PowerShell 7+ (pwsh). Windows PowerShell 5.1 is not supported.
@@ -94,7 +102,10 @@ param(
     [switch]$NonInteractive,
 
     [Parameter()]
-    [switch]$OpenWhenDone
+    [switch]$OpenWhenDone,
+
+    [Parameter()]
+    [switch]$Force
 )
 
 Set-StrictMode -Version Latest
@@ -103,7 +114,7 @@ $ErrorActionPreference = 'Stop'
 #region Constants & helpers
 
 $script:AppName = 'Windows Visual Directory Tree Generator'
-$script:AppVersion = '2.0.0'
+$script:AppVersion = '2.1.0'
 
 # Box-drawing glyphs via code points (keeps source ASCII-safe).
 $script:TreeBranch = ([string][char]0x251C) + ([string][char]0x2500) + ([string][char]0x2500) + ' '  # mid branch
@@ -863,6 +874,77 @@ function Get-ReportContent {
     }
 }
 
+function Get-ExistingOutputFiles {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([System.Collections.IDictionary]$OutputPaths)
+
+    $existing = [System.Collections.Generic.List[string]]::new()
+    if ($null -ne $OutputPaths) {
+        foreach ($key in @($OutputPaths.Keys)) {
+            $path = [string]$OutputPaths[$key]
+            if (-not [string]::IsNullOrWhiteSpace($path) -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+                $existing.Add($path)
+            }
+        }
+    }
+
+    $PSCmdlet.WriteObject([string[]]$existing.ToArray(), $false)
+}
+
+function Select-PathsForWrite {
+    <#
+    .SYNOPSIS
+        Filters output paths that are safe to write, prompting when needed.
+    #>
+    [CmdletBinding()]
+    param(
+        [System.Collections.IDictionary]$OutputPaths,
+        [bool]$InteractiveConfirm,
+        [bool]$ForceOverwrite
+    )
+
+    $approved = [ordered]@{}
+    if ($null -eq $OutputPaths) {
+        $PSCmdlet.WriteObject($approved, $false)
+        return
+    }
+
+    # Do not wrap with @() - helper already returns a single string[] via WriteObject(-enumerate:$false).
+    [string[]]$existing = Get-ExistingOutputFiles -OutputPaths $OutputPaths
+    $overwriteAllowed = $ForceOverwrite
+
+    if ($existing.Count -gt 0 -and -not $ForceOverwrite) {
+        if ($InteractiveConfirm) {
+            Write-Host ''
+            Write-Host '  The following output file(s) already exist:' -ForegroundColor Yellow
+            foreach ($path in $existing) {
+                Write-Host ("    - {0}" -f $path) -ForegroundColor Yellow
+            }
+            $overwriteAllowed = Read-YesNo -Prompt '  Overwrite existing file(s)?' -Default $false
+            if (-not $overwriteAllowed) {
+                Write-Host '  Existing files will be left unchanged.' -ForegroundColor DarkGray
+            }
+        }
+        else {
+            throw ("Refusing to overwrite existing file(s) without -Force:`n  - {0}" -f ($existing -join "`n  - "))
+        }
+    }
+
+    foreach ($key in @($OutputPaths.Keys)) {
+        $path = [string]$OutputPaths[$key]
+        if ([string]::IsNullOrWhiteSpace($path)) { continue }
+
+        $isExisting = $existing -contains $path
+        if ($isExisting -and -not $overwriteAllowed) {
+            continue
+        }
+        $approved[$key] = $path
+    }
+
+    $PSCmdlet.WriteObject($approved, $false)
+}
+
 function Write-TreeReport {
     param(
         [object]$Tree,
@@ -884,6 +966,17 @@ function Write-TreeReport {
 
     $utf8NoBom = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText($Destination, $content, $utf8NoBom)
+}
+
+function Read-PostRunAction {
+    param(
+        [string]$Headline = 'Finished.'
+    )
+    Write-Host ''
+    Write-Host $Headline -ForegroundColor Cyan
+    Write-Host '  R) Restart wizard'
+    Write-Host '  X) Exit'
+    return (Read-Choice -Prompt '  Choose' -Valid @('R', 'X') -Default 'X')
 }
 
 function Write-ConsoleReport {
@@ -1033,8 +1126,16 @@ function Invoke-SetupWizard {
         $config.OutputPaths = Resolve-OutputPathMap -FileFormats $fileFormats -OutputPath $config.OutputPath
 
         Write-Host '  Planned files:' -ForegroundColor DarkGray
-        foreach ($fmt in $config.OutputPaths.Keys) {
+        foreach ($fmt in @($config.OutputPaths.Keys)) {
             Write-Host ("    {0,-9} -> {1}" -f $fmt, $config.OutputPaths[$fmt]) -ForegroundColor DarkGray
+        }
+
+        [string[]]$alreadyThere = Get-ExistingOutputFiles -OutputPaths $config.OutputPaths
+        if ($alreadyThere.Count -gt 0) {
+            Write-Host '  Note: some planned files already exist and will require overwrite confirmation.' -ForegroundColor Yellow
+            foreach ($path in $alreadyThere) {
+                Write-Host ("    exists: {0}" -f $path) -ForegroundColor Yellow
+            }
         }
 
         if (-not $wantsConsole) {
@@ -1145,6 +1246,13 @@ function Invoke-DirectoryTreeGenerator {
         $Config['OutputPaths'] = Resolve-OutputPathMap -FileFormats $fileFormats -OutputPath $Config['OutputPath']
     }
 
+    $interactiveConfirm = [bool]$Config['InteractiveConfirm']
+    $forceOverwrite = [bool]$Config['ForceOverwrite']
+    $writablePaths = Select-PathsForWrite `
+        -OutputPaths $Config['OutputPaths'] `
+        -InteractiveConfirm $interactiveConfirm `
+        -ForceOverwrite $forceOverwrite
+
     # Default / FilesOnly: files + directory containers.
     # DirsOnly: directories only (ListFiles = $false).
     $listFiles = -not [bool]$Config.DirsOnly
@@ -1167,11 +1275,20 @@ function Invoke-DirectoryTreeGenerator {
     }
 
     $written = [System.Collections.Generic.List[string]]::new()
+    $skipped = [System.Collections.Generic.List[string]]::new()
+
     foreach ($fmt in $fileFormats) {
-        $dest = [string]$Config['OutputPaths'][$fmt]
-        if ([string]::IsNullOrWhiteSpace($dest)) {
+        $planned = [string]$Config['OutputPaths'][$fmt]
+        if ([string]::IsNullOrWhiteSpace($planned)) {
             throw ("No output path resolved for format '{0}'." -f $fmt)
         }
+
+        if (-not $writablePaths.Contains($fmt)) {
+            $skipped.Add($planned)
+            continue
+        }
+
+        $dest = [string]$writablePaths[$fmt]
         Write-TreeReport `
             -Tree $result.Tree `
             -Stats $result.Stats `
@@ -1191,12 +1308,15 @@ function Invoke-DirectoryTreeGenerator {
         Write-Host ("  Size    : {0}" -f (Format-ByteSize -Bytes $result.Stats.TotalBytes))
     }
     Write-Host ("  Destinations : {0}" -f ($formats -join ', '))
-    if ($written.Count -eq 0) {
+    if ($written.Count -eq 0 -and $skipped.Count -eq 0) {
         Write-Host '  Output files : (none - console only)'
     }
     else {
         foreach ($path in $written) {
             Write-Host ("  Wrote   : {0}" -f $path)
+        }
+        foreach ($path in $skipped) {
+            Write-Host ("  Skipped : {0} (exists; not overwritten)" -f $path) -ForegroundColor Yellow
         }
     }
     Write-Host ''
@@ -1225,13 +1345,22 @@ function Main {
     }
 
     if ($isInteractive) {
-        $wizardConfig = Invoke-SetupWizard
-        if ($null -eq $wizardConfig) {
-            exit 0
+        while ($true) {
+            $wizardConfig = Invoke-SetupWizard
+            if ($null -eq $wizardConfig) {
+                $action = Read-PostRunAction -Headline 'Wizard cancelled.'
+                if ($action -eq 'R') { continue }
+                break
+            }
+
+            $wizardConfig['InteractiveConfirm'] = $true
+            $wizardConfig['ForceOverwrite'] = $false
+            Invoke-DirectoryTreeGenerator -Config $wizardConfig | Out-Null
+
+            $action = Read-PostRunAction -Headline 'Finished.'
+            if ($action -eq 'R') { continue }
+            break
         }
-        Invoke-DirectoryTreeGenerator -Config $wizardConfig | Out-Null
-        Write-Host 'Press Enter to close...' -ForegroundColor DarkGray
-        [void](Read-Host)
         exit 0
     }
 
@@ -1249,17 +1378,19 @@ function Main {
     $outputPaths = Resolve-OutputPathMap -FileFormats $fileFormats -OutputPath $OutputPath
 
     $config = @{
-        Path          = $resolvedPath
-        Formats       = $formats
-        OutputPath    = $OutputPath
-        OutputPaths   = $outputPaths
-        Exclude       = @(Get-NormalizedExcludeList -Names $Exclude)
-        MaxDepth      = $MaxDepth
-        ShowSizes     = [bool]$ShowSizes
-        IncludeHidden = [bool]$IncludeHidden
-        FilesOnly     = [bool]$FilesOnly
-        DirsOnly      = [bool]$DirsOnly
-        OpenWhenDone  = [bool]$OpenWhenDone
+        Path               = $resolvedPath
+        Formats            = $formats
+        OutputPath         = $OutputPath
+        OutputPaths        = $outputPaths
+        Exclude            = (Get-NormalizedExcludeList -Names $Exclude)
+        MaxDepth           = $MaxDepth
+        ShowSizes          = [bool]$ShowSizes
+        IncludeHidden      = [bool]$IncludeHidden
+        FilesOnly          = [bool]$FilesOnly
+        DirsOnly           = [bool]$DirsOnly
+        OpenWhenDone       = [bool]$OpenWhenDone
+        InteractiveConfirm = $false
+        ForceOverwrite     = [bool]$Force
     }
 
     Invoke-DirectoryTreeGenerator -Config $config | Out-Null

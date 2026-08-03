@@ -241,4 +241,69 @@ Describe 'CLI non-interactive entry' {
             Pop-Location
         }
     }
+
+    It 'refuses to overwrite existing files without -Force' {
+        $out = Join-Path $script:FixtureRoot 'no-overwrite.txt'
+        Set-Content -LiteralPath $out -Value 'keep-me' -Encoding utf8
+        $psiArgs = @(
+            '-NoProfile'
+            '-ExecutionPolicy', 'Bypass'
+            '-File', $script:ToolPath
+            '-NonInteractive'
+            '-Path', $script:FixtureRoot
+            '-OutputPath', $out
+            '-Format', 'Text'
+            '-MaxDepth', '1'
+        )
+        $proc = Start-Process -FilePath $script:ShellPath -ArgumentList $psiArgs -Wait -PassThru -NoNewWindow
+        $proc.ExitCode | Should -Not -Be 0
+        (Get-Content -LiteralPath $out -Raw).Trim() | Should -Be 'keep-me'
+    }
+
+    It 'overwrites existing files when -Force is supplied' {
+        $out = Join-Path $script:FixtureRoot 'force-overwrite.txt'
+        Set-Content -LiteralPath $out -Value 'old-content' -Encoding utf8
+        $psiArgs = @(
+            '-NoProfile'
+            '-ExecutionPolicy', 'Bypass'
+            '-File', $script:ToolPath
+            '-NonInteractive'
+            '-Path', $script:FixtureRoot
+            '-OutputPath', $out
+            '-Format', 'Text'
+            '-MaxDepth', '1'
+            '-Force'
+        )
+        $proc = Start-Process -FilePath $script:ShellPath -ArgumentList $psiArgs -Wait -PassThru -NoNewWindow
+        $proc.ExitCode | Should -Be 0
+        $raw = Get-Content -LiteralPath $out -Raw
+        $raw | Should -Match 'Windows Visual Directory Tree Generator'
+        $raw | Should -Not -Match 'old-content'
+    }
+}
+
+Describe 'Select-PathsForWrite helpers' {
+    It 'reports existing output files' {
+        $dir = Join-Path $script:FixtureRoot 'exists-check'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $existingFile = Join-Path $dir 'visual_directory_structure.txt'
+        Set-Content -LiteralPath $existingFile -Value 'x' -Encoding utf8
+        $map = Resolve-OutputPathMap -FileFormats @('Text', 'Json') -OutputPath $dir
+        [string[]]$found = Get-ExistingOutputFiles -OutputPaths $map
+        $found | Should -Contain $existingFile
+        $found.Count | Should -Be 1
+    }
+
+    It 'throws in non-interactive mode when targets exist without -Force' {
+        $dir = Join-Path $script:FixtureRoot 'select-write'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $map = Resolve-OutputPathMap -FileFormats @('Text', 'Markdown') -OutputPath $dir
+        Set-Content -LiteralPath $map['Text'] -Value 'existing' -Encoding utf8
+
+        { Select-PathsForWrite -OutputPaths $map -InteractiveConfirm $false -ForceOverwrite $false } | Should -Throw
+
+        $forced = Select-PathsForWrite -OutputPaths $map -InteractiveConfirm $false -ForceOverwrite $true
+        @($forced.Keys) | Should -Contain 'Text'
+        @($forced.Keys) | Should -Contain 'Markdown'
+    }
 }
