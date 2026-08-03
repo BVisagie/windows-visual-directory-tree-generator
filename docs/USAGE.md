@@ -32,7 +32,8 @@ pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
    5. Maximum depth  
    6. Scan options (sizes, hidden items, listing mode)  
    7. Review & confirm  
-5. Optionally open generated file report(s) when prompted (not asked for console-only).
+5. Optionally open generated file report(s) when prompted (not asked for console-only).  
+6. When finished (or if you cancel at review), choose **R)** Restart wizard or **X)** Exit.
 
 ### Wizard destination codes
 
@@ -88,6 +89,21 @@ pwsh -File .\src\Generate-DirectoryTree.ps1 `
 | `-FilesOnly` | Emit files (directory nodes remain as containers) |
 | `-NonInteractive` | Skip the wizard |
 | `-OpenWhenDone` | Open written file report(s) after a successful run |
+| `-Force` | Allow overwriting existing output files without prompting (required in non-interactive mode when targets already exist) |
+
+### Overwrite behavior
+
+- **Wizard:** if a planned output file already exists, you are warned during setup and asked to confirm overwrite before writing. Declining leaves existing files unchanged (new files can still be written; console output still works).  
+- **Non-interactive:** existing targets cause an error unless you pass `-Force`.
+
+```powershell
+pwsh -File .\src\Generate-DirectoryTree.ps1 `
+  -NonInteractive `
+  -Path 'C:\Projects\MyApp' `
+  -Format Text `
+  -OutputPath '.\tree.txt' `
+  -Force
+```
 
 ---
 

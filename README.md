@@ -54,6 +54,8 @@ That's the entire setup.
 | Depth control | Unlimited or capped (`MaxDepth`) |
 | Sizes & dates | Optional human-readable sizes; timestamps in JSON/HTML metadata |
 | Destinations | Multi-select Text · Markdown · JSON · HTML · **Console** (no files) |
+| Overwrite safety | Existing output files are never overwritten without confirmation (`-Force` for automation) |
+| Restart loop | After a run, choose **Restart wizard** or **Exit** |
 | Hidden items | Optional include of hidden/system files and folders |
 | Scriptable | Full parameter surface for automation (`-NonInteractive`) |
 
