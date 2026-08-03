@@ -2,7 +2,7 @@
 
 A Windows-only tool that builds a clean visual map of a folder tree — with a guided setup wizard, proper `├──` / `└──` connectors, exclusions, depth limits, sizes, and Text / Markdown / JSON / HTML exports.
 
-**Requirements:** Windows · PowerShell 5.1+ (or PowerShell 7+) · no install beyond that
+**Requirements:** Windows · **PowerShell 7+** (`pwsh`) · no other install
 
 ---
 
@@ -12,12 +12,21 @@ A Windows-only tool that builds a clean visual map of a folder tree — with a g
 
    ```text
    Generate-DirectoryTree.bat          ← double-click this
-   src\Generate-DirectoryTree.ps1      ← PowerShell engine (required)
+   src\Generate-DirectoryTree.ps1      ← PowerShell 7+ engine (required)
    ```
 
-2. **Confirm PowerShell** — Windows 10/11 already includes Windows PowerShell 5.1. The `.bat` launcher prefers PowerShell 7 (`pwsh`) when installed, otherwise falls back to Windows PowerShell. Optional: [PowerShell 7](https://github.com/PowerShell/PowerShell).
+2. **Install PowerShell 7+** (required) — Windows PowerShell 5.1 is **not** supported.
 
-3. **Execution policy (only if needed)** — the `.bat` launcher starts PowerShell with a *process-scoped* bypass, so you usually do **not** need to change system policy. If you call the `.ps1` directly and your policy blocks it:
+   - Download: [https://aka.ms/powershell](https://aka.ms/powershell)  
+   - Windows guide: [Installing PowerShell on Windows](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
+
+   After installing, open a **new** terminal and confirm:
+
+   ```powershell
+   pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
+   ```
+
+3. **Execution policy (only if needed)** — the `.bat` launcher starts `pwsh` with a *process-scoped* bypass, so you usually do **not** need to change system policy. If you call the `.ps1` directly and your policy blocks it:
 
    ```powershell
    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
@@ -25,7 +34,9 @@ A Windows-only tool that builds a clean visual map of a folder tree — with a g
 
 4. **Run** — double-click `Generate-DirectoryTree.bat`.
 
-That's the entire setup. There is no installer, runtime download, or configuration file required for the default experience.
+   The launcher runs a **minimal preflight** first (finds `pwsh`, checks major version ≥ 7) and only then loads the main script. If PowerShell 7+ is missing or too old, it stops with download links — it will not fall back to Windows PowerShell 5.1.
+
+That's the entire setup.
 
 ---
 
@@ -104,7 +115,7 @@ Yes — this repo includes a focused Windows GitHub Actions workflow that runs o
 3. **Pester** unit/integration tests on `windows-latest`  
 4. **Launcher smoke check** (`.bat` → `.ps1` wiring)
 
-That is intentional and enough for this scope: no multi-OS matrix, no packaging pipeline — just quality gates that match a Windows PowerShell tool.
+That is intentional and enough for this scope: no multi-OS matrix, no packaging pipeline — just quality gates that match a Windows PowerShell 7+ tool.
 
 ---
 

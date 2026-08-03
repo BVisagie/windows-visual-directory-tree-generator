@@ -14,7 +14,11 @@
    7. Review & confirm  
 4. Open generated file report(s) when prompted (optional; not asked for console-only).
 
-No install step is required beyond having Windows PowerShell 5.1+ (included on modern Windows) or PowerShell 7+.
+**Requires PowerShell 7+ (`pwsh`).** Windows PowerShell 5.1 is not supported.
+
+Install from [https://aka.ms/powershell](https://aka.ms/powershell) (Windows guide: [Installing PowerShell on Windows](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)).
+
+Double-clicking `Generate-DirectoryTree.bat` runs a minimal version check before loading the main script. If `pwsh` is missing or older than 7.0, the launcher stops and shows those download links.
 
 ## Scripted / CI usage
 

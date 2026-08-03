@@ -92,15 +92,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Verify launcher wiring
+      - name: Verify launcher wiring and PowerShell 7 gate
         shell: pwsh
         run: |
           $bat = Join-Path $env:GITHUB_WORKSPACE 'Generate-DirectoryTree.bat'
           $ps1 = Join-Path $env:GITHUB_WORKSPACE 'src/Generate-DirectoryTree.ps1'
           if (-not (Test-Path -LiteralPath $bat)) { throw "Missing $bat" }
           if (-not (Test-Path -LiteralPath $ps1)) { throw "Missing $ps1" }
-          $content = Get-Content -LiteralPath $bat -Raw
-          if ($content -notmatch 'Generate-DirectoryTree\.ps1') {
-            throw 'Launcher does not reference the PowerShell core script.'
+
+          $batText = Get-Content -LiteralPath $bat -Raw
+          foreach ($needle in @(
+              'Generate-DirectoryTree\.ps1'
+              'where pwsh'
+              'MIN_MAJOR=7'
+              'aka\.ms/powershell'
+              'Windows PowerShell 5\.1'
+            )) {
+            if ($batText -notmatch $needle) {
+              throw "Launcher missing expected preflight marker: $needle"
+            }
           }
-          Write-Host 'Launcher smoke check OK.'
+
+          $requires = Select-String -Path $ps1 -Pattern '#Requires\s+-Version\s+7' -Quiet
+          if (-not $requires) {
+            throw 'Core script must declare #Requires -Version 7.0 (or higher).'
+          }
+
+          if ($PSVersionTable.PSVersion.Major -lt 7) {
+            throw "CI host pwsh is $($PSVersionTable.PSVersion); expected 7+."
+          }
+
+          Write-Host "Launcher smoke check OK (pwsh $($PSVersionTable.PSVersion))."

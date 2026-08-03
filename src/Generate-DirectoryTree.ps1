@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
     Windows Visual Directory Tree Generator - polished interactive tree exporter.
@@ -6,6 +6,7 @@
 .DESCRIPTION
     Scans a directory tree and writes a visual structure report.
     Interactive mode presents a guided setup wizard; parameters enable scripting.
+    Requires PowerShell 7+ (pwsh). Windows PowerShell 5.1 is not supported.
 
 .PARAMETER Path
     Root directory to scan. Absolute or relative.
@@ -102,9 +103,7 @@ $ErrorActionPreference = 'Stop'
 $script:AppName = 'Windows Visual Directory Tree Generator'
 $script:AppVersion = '2.0.0'
 
-# Box-drawing glyphs via code points (not literal Unicode in source).
-# Windows PowerShell 5.1 reads .ps1 files as system ANSI unless a UTF-8 BOM
-# is present; embedding these as [char] keeps the script parse-safe either way.
+# Box-drawing glyphs via code points (keeps source ASCII-safe).
 $script:TreeBranch = ([string][char]0x251C) + ([string][char]0x2500) + ([string][char]0x2500) + ' '  # mid branch
 $script:TreeLast   = ([string][char]0x2514) + ([string][char]0x2500) + ([string][char]0x2500) + ' '  # last branch
 $script:TreePipe   = ([string][char]0x2502) + '   '                                                   # vertical guide
@@ -116,7 +115,7 @@ function Write-Banner {
     Write-Host ''
     Write-Host $line -ForegroundColor DarkCyan
     Write-Host ("  {0}" -f $script:AppName) -ForegroundColor Cyan
-    Write-Host ("  v{0}  |  Windows PowerShell tree exporter" -f $script:AppVersion) -ForegroundColor DarkGray
+    Write-Host ("  v{0}  |  PowerShell 7+ tree exporter" -f $script:AppVersion) -ForegroundColor DarkGray
     Write-Host $line -ForegroundColor DarkCyan
     Write-Host ''
 }
