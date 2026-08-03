@@ -1,7 +1,7 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 <#
 .SYNOPSIS
-    Pester tests for the Windows Visual Directory Tree Generator.
+    Pester tests for the Windows Visual Directory Tree Generator (PowerShell 7+).
 #>
 
 BeforeAll {
@@ -109,10 +109,12 @@ Describe 'Tree rendering' {
             -DepthLimit 0 -IncludeHiddenItems $true -ListFiles $true -CollectSizes $true
     }
 
-    It 'uses └── for the last sibling' {
+    It 'uses last-sibling and mid-sibling tree connectors' {
         $lines = ConvertTo-AsciiTreeLines -Tree $script:Built.Tree -WithSizes $false
-        ($lines | Where-Object { $_ -match '└──' }) | Should -Not -BeNullOrEmpty
-        ($lines | Where-Object { $_ -match '├──' }) | Should -Not -BeNullOrEmpty
+        $last = [regex]::Escape($script:TreeLast.TrimEnd())
+        $mid = [regex]::Escape($script:TreeBranch.TrimEnd())
+        ($lines | Where-Object { $_ -match $last }) | Should -Not -BeNullOrEmpty
+        ($lines | Where-Object { $_ -match $mid }) | Should -Not -BeNullOrEmpty
     }
 
     It 'writes Text, Markdown, Json, and Html reports' {
@@ -178,7 +180,8 @@ Describe 'CLI non-interactive entry' {
         $raw | Should -Match 'Windows Visual Directory Tree Generator'
         $raw | Should -Match 'Excluded \| node_modules'
         # Excluded folders must not appear as tree entries.
-        $raw | Should -Not -Match '(?m)^[│ ]*(├──|└──) node_modules\b'
+        $branchPattern = [regex]::Escape($script:TreeBranch.TrimEnd()) + '|' + [regex]::Escape($script:TreeLast.TrimEnd())
+        $raw | Should -Not -Match ("(?m)^.*(?:{0}) node_modules\b" -f $branchPattern)
     }
 
     It 'writes multiple formats from one run' {

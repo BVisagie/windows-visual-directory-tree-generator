@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
     Windows Visual Directory Tree Generator - polished interactive tree exporter.
@@ -6,6 +6,7 @@
 .DESCRIPTION
     Scans a directory tree and writes a visual structure report.
     Interactive mode presents a guided setup wizard; parameters enable scripting.
+    Requires PowerShell 7+ (pwsh). Windows PowerShell 5.1 is not supported.
 
 .PARAMETER Path
     Root directory to scan. Absolute or relative.
@@ -43,19 +44,21 @@
     Open generated file report(s) after a successful run.
 
 .EXAMPLE
-    .\Generate-DirectoryTree.ps1
-    Starts the guided setup wizard.
+    pwsh -File .\src\Generate-DirectoryTree.ps1
+    Starts the guided setup wizard (or double-click Generate-DirectoryTree.bat).
 
 .EXAMPLE
-    .\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Markdown,Html -MaxDepth 3 -Exclude node_modules,.git
+    pwsh -File .\src\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Markdown,Html -MaxDepth 3 -Exclude node_modules,.git
 
 .EXAMPLE
-    .\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Console -NonInteractive
+    pwsh -File .\src\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Console -NonInteractive
     Prints the tree to the console without writing any files.
 
 .NOTES
-    Author : Bernard Visagie
-    License: MIT
+    Requires : PowerShell 7+ (pwsh). Windows PowerShell 5.1 is not supported.
+    Author   : Bernard Visagie
+    License  : MIT
+    Download : https://aka.ms/powershell
 #>
 [CmdletBinding()]
 param(
@@ -102,13 +105,19 @@ $ErrorActionPreference = 'Stop'
 $script:AppName = 'Windows Visual Directory Tree Generator'
 $script:AppVersion = '2.0.0'
 
+# Box-drawing glyphs via code points (keeps source ASCII-safe).
+$script:TreeBranch = ([string][char]0x251C) + ([string][char]0x2500) + ([string][char]0x2500) + ' '  # mid branch
+$script:TreeLast   = ([string][char]0x2514) + ([string][char]0x2500) + ([string][char]0x2500) + ' '  # last branch
+$script:TreePipe   = ([string][char]0x2502) + '   '                                                   # vertical guide
+$script:TreeBlank  = '    '
+
 function Write-Banner {
     Clear-Host
     $line = ('=' * 58)
     Write-Host ''
     Write-Host $line -ForegroundColor DarkCyan
     Write-Host ("  {0}" -f $script:AppName) -ForegroundColor Cyan
-    Write-Host ("  v{0}  |  Windows PowerShell tree exporter" -f $script:AppVersion) -ForegroundColor DarkGray
+    Write-Host ("  v{0}  |  PowerShell 7+ tree exporter" -f $script:AppVersion) -ForegroundColor DarkGray
     Write-Host $line -ForegroundColor DarkCyan
     Write-Host ''
 }
@@ -544,13 +553,13 @@ function ConvertTo-AsciiTreeLines {
         for ($i = 0; $i -lt $count; $i++) {
             $child = $Children[$i]
             $isLast = ($i -eq ($count - 1))
-            $branch = if ($isLast) { '└── ' } else { '├── ' }
+            $branch = if ($isLast) { $script:TreeLast } else { $script:TreeBranch }
             $label = '{0}{1}{2}' -f $Prefix, $branch, $child.Name
             $label += Get-SizeSuffix -Node $child -WithSizes $WithSizes
             $lines.Add($label)
 
             if ($child.Children -and $child.Children.Count -gt 0) {
-                $nextPrefix = $Prefix + $(if ($isLast) { '    ' } else { '│   ' })
+                $nextPrefix = $Prefix + $(if ($isLast) { $script:TreeBlank } else { $script:TreePipe })
                 Write-TreeChildLines -Children $child.Children -Prefix $nextPrefix
             }
         }
