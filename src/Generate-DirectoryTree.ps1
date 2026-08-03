@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Windows Visual Directory Tree Generator - polished interactive tree exporter.
@@ -101,6 +101,14 @@ $ErrorActionPreference = 'Stop'
 
 $script:AppName = 'Windows Visual Directory Tree Generator'
 $script:AppVersion = '2.0.0'
+
+# Box-drawing glyphs via code points (not literal Unicode in source).
+# Windows PowerShell 5.1 reads .ps1 files as system ANSI unless a UTF-8 BOM
+# is present; embedding these as [char] keeps the script parse-safe either way.
+$script:TreeBranch = ([string][char]0x251C) + ([string][char]0x2500) + ([string][char]0x2500) + ' '  # mid branch
+$script:TreeLast   = ([string][char]0x2514) + ([string][char]0x2500) + ([string][char]0x2500) + ' '  # last branch
+$script:TreePipe   = ([string][char]0x2502) + '   '                                                   # vertical guide
+$script:TreeBlank  = '    '
 
 function Write-Banner {
     Clear-Host
@@ -544,13 +552,13 @@ function ConvertTo-AsciiTreeLines {
         for ($i = 0; $i -lt $count; $i++) {
             $child = $Children[$i]
             $isLast = ($i -eq ($count - 1))
-            $branch = if ($isLast) { '└── ' } else { '├── ' }
+            $branch = if ($isLast) { $script:TreeLast } else { $script:TreeBranch }
             $label = '{0}{1}{2}' -f $Prefix, $branch, $child.Name
             $label += Get-SizeSuffix -Node $child -WithSizes $WithSizes
             $lines.Add($label)
 
             if ($child.Children -and $child.Children.Count -gt 0) {
-                $nextPrefix = $Prefix + $(if ($isLast) { '    ' } else { '│   ' })
+                $nextPrefix = $Prefix + $(if ($isLast) { $script:TreeBlank } else { $script:TreePipe })
                 Write-TreeChildLines -Children $child.Children -Prefix $nextPrefix
             }
         }

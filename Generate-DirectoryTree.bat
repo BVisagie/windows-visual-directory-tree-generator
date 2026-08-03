@@ -14,8 +14,19 @@ if not exist "%PS1%" (
     exit /b 1
 )
 
-where powershell >nul 2>&1
-if errorlevel 1 (
+rem Prefer PowerShell 7+ when available; otherwise Windows PowerShell 5.1.
+set "PS_EXE="
+where pwsh >nul 2>&1
+if not errorlevel 1 (
+    set "PS_EXE=pwsh.exe"
+) else (
+    where powershell >nul 2>&1
+    if not errorlevel 1 (
+        set "PS_EXE=powershell.exe"
+    )
+)
+
+if not defined PS_EXE (
     echo [ERROR] PowerShell was not found on PATH.
     echo This tool requires Windows PowerShell 5.1+ or PowerShell 7+.
     pause
@@ -24,7 +35,7 @@ if errorlevel 1 (
 
 rem -NoProfile keeps startup fast and predictable.
 rem -ExecutionPolicy Bypass applies only to this process (does not change system policy).
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %*
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %*
 set "EXIT_CODE=%ERRORLEVEL%"
 
 if not "%EXIT_CODE%"=="0" (

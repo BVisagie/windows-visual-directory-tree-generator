@@ -15,7 +15,7 @@ A Windows-only tool that builds a clean visual map of a folder tree — with a g
    src\Generate-DirectoryTree.ps1      ← PowerShell engine (required)
    ```
 
-2. **Confirm PowerShell** — Windows 10/11 already includes Windows PowerShell. Optional: [PowerShell 7](https://github.com/PowerShell/PowerShell).
+2. **Confirm PowerShell** — Windows 10/11 already includes Windows PowerShell 5.1. The `.bat` launcher prefers PowerShell 7 (`pwsh`) when installed, otherwise falls back to Windows PowerShell. Optional: [PowerShell 7](https://github.com/PowerShell/PowerShell).
 
 3. **Execution policy (only if needed)** — the `.bat` launcher starts PowerShell with a *process-scoped* bypass, so you usually do **not** need to change system policy. If you call the `.ps1` directly and your policy blocks it:
 
