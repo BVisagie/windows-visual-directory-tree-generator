@@ -322,16 +322,24 @@ function Resolve-OutputPathMap {
 }
 
 function Get-NormalizedExcludeList {
+    [CmdletBinding()]
+    [OutputType([string[]])]
     param([string[]]$Names)
-    if (-not $Names) { return @() }
-    $result = foreach ($n in $Names) {
-        if ([string]::IsNullOrWhiteSpace($n)) { continue }
-        foreach ($part in ($n -split ',')) {
+
+    $parsed = [System.Collections.Generic.List[string]]::new()
+    foreach ($n in @($Names)) {
+        if ([string]::IsNullOrWhiteSpace([string]$n)) { continue }
+        foreach ($part in ([string]$n -split ',')) {
             $trimmed = $part.Trim().Trim('"', "'")
-            if ($trimmed) { $trimmed }
+            if (-not $trimmed) { continue }
+            if (-not $parsed.Contains($trimmed)) {
+                $parsed.Add($trimmed)
+            }
         }
     }
-    return @($result | Select-Object -Unique)
+
+    # Preserve empty string[] (plain `return @()` becomes $null under assignment).
+    $PSCmdlet.WriteObject([string[]]$parsed.ToArray(), $false)
 }
 
 function Test-IsExcluded {
@@ -1041,7 +1049,7 @@ function Invoke-SetupWizard {
     Write-Host '  Exact folder names, comma-separated. Spaces around commas are fine.' -ForegroundColor DarkGray
     Write-Host '  Examples: node_modules, .git, bin, obj' -ForegroundColor DarkGray
     $exInput = Read-Host '  Exclude (Enter for none)'
-    $config.Exclude = Get-NormalizedExcludeList -Names @($exInput)
+    [string[]]$config.Exclude = Get-NormalizedExcludeList -Names @($exInput)
 
     # Step 5 - depth
     Write-StepHeader -Step 5 -Total $totalSteps -Title 'Maximum depth'
@@ -1074,21 +1082,21 @@ function Invoke-SetupWizard {
 
     # Step 7 - review & confirm
     Write-StepHeader -Step 7 -Total $totalSteps -Title 'Review & confirm'
-    $fileFormats = Get-FileFormatList -Formats $config.Formats
-    $wantsConsole = Test-HasConsoleFormat -Formats $config.Formats
+    [string[]]$fileFormats = Get-FileFormatList -Formats @($config.Formats)
     Write-Host ''
     Write-Host '  Configuration' -ForegroundColor Cyan
     Write-Host ("    Path           : {0}" -f $config.Path)
-    Write-Host ("    Destinations   : {0}" -f ($config.Formats -join ', '))
-    if ($fileFormats.Count -eq 0) {
+    Write-Host ("    Destinations   : {0}" -f (@($config.Formats) -join ', '))
+    if (@($fileFormats).Count -eq 0) {
         Write-Host '    Output files   : (none - console only)'
     }
     else {
-        foreach ($fmt in $config.OutputPaths.Keys) {
+        foreach ($fmt in @($config.OutputPaths.Keys)) {
             Write-Host ("    Output {0,-7}: {1}" -f $fmt, $config.OutputPaths[$fmt])
         }
     }
-    Write-Host ("    Exclude        : {0}" -f $(if ($config.Exclude.Count) { $config.Exclude -join ', ' } else { '(none)' }))
+    $excludeList = @($config.Exclude)
+    Write-Host ("    Exclude        : {0}" -f $(if ($excludeList.Count -gt 0) { $excludeList -join ', ' } else { '(none)' }))
     Write-Host ("    Max depth      : {0}" -f $(if ($config.MaxDepth -eq 0) { 'unlimited' } else { $config.MaxDepth }))
     Write-Host ("    Show sizes     : {0}" -f $config.ShowSizes)
     Write-Host ("    Include hidden : {0}" -f $config.IncludeHidden)
@@ -1102,8 +1110,8 @@ function Invoke-SetupWizard {
         return $null
     }
 
-    if ($fileFormats.Count -gt 0) {
-        $defaultOpen = $fileFormats -contains 'Html'
+    if (@($fileFormats).Count -gt 0) {
+        $defaultOpen = @($fileFormats) -contains 'Html'
         $config.OpenWhenDone = Read-YesNo -Prompt '  Open output file(s) when finished?' -Default $defaultOpen
     }
     else {
