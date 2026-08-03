@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  analyze-and-test:
+    name: PSScriptAnalyzer + Pester
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PowerShell modules
+        shell: pwsh
+        run: |
+          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+          Install-Module -Name PSScriptAnalyzer -Scope CurrentUser -Force -AllowClobber
+          Install-Module -Name Pester -Scope CurrentUser -Force -AllowClobber -MinimumVersion 5.0.0 -SkipPublisherCheck
+
+      - name: Syntax check
+        shell: pwsh
+        run: |
+          $errors = $null
+          $tokens = $null
+          $path = Join-Path $env:GITHUB_WORKSPACE 'src/Generate-DirectoryTree.ps1'
+          [void][System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+          if ($errors -and $errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_.ToString() }
+            throw "Parse failed with $($errors.Count) error(s)."
+          }
+          Write-Host "Syntax OK: $path"
+
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          $settings = @{
+            Severity     = @('Error', 'Warning')
+            ExcludeRules = @(
+              'PSUseShouldProcessForStateChangingFunctions'
+              'PSAvoidUsingWriteHost'
+              'PSUseSingularNouns'
+              'PSReviewUnusedParameter'          # false positives for script params / nested closures
+              'PSUseBOMForUnicodeEncodedFile'    # UTF-8 without BOM is intentional
+            )
+          }
+          $results = Invoke-ScriptAnalyzer -Path (Join-Path $env:GITHUB_WORKSPACE 'src') -Recurse -Settings $settings
+          if ($results) {
+            $results | Format-Table -AutoSize Severity, RuleName, ScriptName, Line, Message | Out-String | Write-Host
+            $errors = @($results | Where-Object Severity -eq 'Error')
+            if ($errors.Count -gt 0) {
+              throw "PSScriptAnalyzer reported $($errors.Count) error(s)."
+            }
+            Write-Host "PSScriptAnalyzer completed with $($results.Count) warning(s) (non-fatal)."
+          }
+          else {
+            Write-Host 'PSScriptAnalyzer: no issues found.'
+          }
+
+      - name: Pester tests
+        shell: pwsh
+        run: |
+          $testFile = Join-Path $env:GITHUB_WORKSPACE 'tests/Generate-DirectoryTree.Tests.ps1'
+          $resultFile = Join-Path $env:GITHUB_WORKSPACE 'TestResults/results.xml'
+          New-Item -ItemType Directory -Path (Split-Path $resultFile) -Force | Out-Null
+
+          $config = New-PesterConfiguration
+          $config.Run.Path = $testFile
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputPath = $resultFile
+          $config.TestResult.OutputFormat = 'NUnitXml'
+          Invoke-Pester -Configuration $config
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pester-results
+          path: TestResults/results.xml
+
+  launcher-smoke:
+    name: Launcher presence smoke check
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify launcher wiring
+        shell: pwsh
+        run: |
+          $bat = Join-Path $env:GITHUB_WORKSPACE 'Generate-DirectoryTree.bat'
+          $ps1 = Join-Path $env:GITHUB_WORKSPACE 'src/Generate-DirectoryTree.ps1'
+          if (-not (Test-Path -LiteralPath $bat)) { throw "Missing $bat" }
+          if (-not (Test-Path -LiteralPath $ps1)) { throw "Missing $ps1" }
+          $content = Get-Content -LiteralPath $bat -Raw
+          if ($content -notmatch 'Generate-DirectoryTree\.ps1') {
+            throw 'Launcher does not reference the PowerShell core script.'
+          }
+          Write-Host 'Launcher smoke check OK.'

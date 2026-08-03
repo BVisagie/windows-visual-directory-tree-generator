@@ -1,0 +1,28 @@
+# Generated tree outputs
+visual_directory_structure.*
+*.tree.txt
+*.tree.md
+*.tree.json
+*.tree.html
+temp_output.txt
+
+# PowerShell / tooling
+*.ps1xml
+*.pssc
+*.psd1.bak
+TestResults/
+coverage/
+.ps1_history
+
+# OS / editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*~
+
+# Local overrides
+local.settings.json
+*.user
