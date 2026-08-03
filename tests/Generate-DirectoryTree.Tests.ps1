@@ -1,0 +1,160 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    Pester tests for the Windows Visual Directory Tree Generator.
+#>
+
+BeforeAll {
+    $script:RepoRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
+    $script:ToolPath = Join-Path $script:RepoRoot 'src/Generate-DirectoryTree.ps1'
+    $script:ShellPath = (Get-Process -Id $PID).Path
+
+    $env:WVDTG_DOTSOURCE = '1'
+    . $script:ToolPath
+    Remove-Item Env:WVDTG_DOTSOURCE -ErrorAction SilentlyContinue
+
+    $script:FixtureRoot = Join-Path ([IO.Path]::GetTempPath()) ("wvdtg-tests-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $script:FixtureRoot | Out-Null
+
+    # Fixture layout:
+    # root/
+    #   readme.txt
+    #   src/app.ps1
+    #   node_modules/pkg/index.js
+    #   .git/config
+    New-Item -ItemType Directory -Path (Join-Path $script:FixtureRoot 'src') | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $script:FixtureRoot 'node_modules/pkg') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $script:FixtureRoot '.git') | Out-Null
+    Set-Content -Path (Join-Path $script:FixtureRoot 'readme.txt') -Value 'hello' -Encoding UTF8
+    Set-Content -Path (Join-Path $script:FixtureRoot 'src/app.ps1') -Value 'Write-Host hi' -Encoding UTF8
+    Set-Content -Path (Join-Path $script:FixtureRoot 'node_modules/pkg/index.js') -Value 'module.exports=1' -Encoding UTF8
+    Set-Content -Path (Join-Path $script:FixtureRoot '.git/config') -Value '[core]' -Encoding UTF8
+}
+
+AfterAll {
+    if ($script:FixtureRoot -and (Test-Path -LiteralPath $script:FixtureRoot)) {
+        Remove-Item -LiteralPath $script:FixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'Get-NormalizedExcludeList' {
+    It 'splits comma-separated names and trims spaces' {
+        $result = Get-NormalizedExcludeList -Names @(' node_modules , .git ', 'bin')
+        $result | Should -Be @('node_modules', '.git', 'bin')
+    }
+
+    It 'returns empty for blank input' {
+        @(Get-NormalizedExcludeList -Names @('', '  ')) | Should -HaveCount 0
+    }
+}
+
+Describe 'Format-ByteSize' {
+    It 'formats bytes and kibibytes' {
+        Format-ByteSize -Bytes 512 | Should -Be '512 B'
+        Format-ByteSize -Bytes 2048 | Should -Be '2.0 KB'
+    }
+}
+
+Describe 'Get-DirectoryTree' {
+    It 'counts files and folders' {
+        $result = Get-DirectoryTree -RootPath $script:FixtureRoot -ExcludeNames @() -DepthLimit 0 `
+            -IncludeHiddenItems $true -ListFiles $true -CollectSizes $true
+
+        $result.Stats.FileCount | Should -BeGreaterOrEqual 4
+        $result.Stats.FolderCount | Should -BeGreaterOrEqual 4
+        $result.Stats.TotalBytes | Should -BeGreaterThan 0
+    }
+
+    It 'excludes folders by exact name' {
+        $result = Get-DirectoryTree -RootPath $script:FixtureRoot -ExcludeNames @('node_modules', '.git') `
+            -DepthLimit 0 -IncludeHiddenItems $true -ListFiles $true -CollectSizes $false
+
+        $names = @($result.Tree.Children | ForEach-Object { $_.Name })
+        $names | Should -Contain 'src'
+        $names | Should -Not -Contain 'node_modules'
+        $names | Should -Not -Contain '.git'
+        $result.Stats.SkippedFolders | Should -Be 2
+    }
+
+    It 'respects MaxDepth' {
+        $result = Get-DirectoryTree -RootPath $script:FixtureRoot -ExcludeNames @() -DepthLimit 1 `
+            -IncludeHiddenItems $true -ListFiles $true -CollectSizes $false
+
+        $src = $result.Tree.Children | Where-Object { $_.Name -eq 'src' }
+        $src | Should -Not -BeNullOrEmpty
+        $src.Children.Count | Should -Be 0
+    }
+
+    It 'supports directories-only listing' {
+        $result = Get-DirectoryTree -RootPath $script:FixtureRoot -ExcludeNames @('node_modules', '.git') `
+            -DepthLimit 0 -IncludeHiddenItems $true -ListFiles $false -CollectSizes $false
+
+        function Get-AllKinds {
+            param($Node)
+            $acc = [System.Collections.Generic.List[string]]::new()
+            $acc.Add([string]$Node.Kind)
+            foreach ($child in @($Node.Children)) {
+                foreach ($k in (Get-AllKinds -Node $child)) { $acc.Add($k) }
+            }
+            return $acc
+        }
+        $kinds = Get-AllKinds -Node $result.Tree
+        $kinds | Should -Not -Contain 'File'
+    }
+}
+
+Describe 'Tree rendering' {
+    BeforeAll {
+        $script:Built = Get-DirectoryTree -RootPath $script:FixtureRoot -ExcludeNames @('node_modules') `
+            -DepthLimit 0 -IncludeHiddenItems $true -ListFiles $true -CollectSizes $true
+    }
+
+    It 'uses └── for the last sibling' {
+        $lines = ConvertTo-AsciiTreeLines -Tree $script:Built.Tree -WithSizes $false
+        ($lines | Where-Object { $_ -match '└──' }) | Should -Not -BeNullOrEmpty
+        ($lines | Where-Object { $_ -match '├──' }) | Should -Not -BeNullOrEmpty
+    }
+
+    It 'writes Text, Markdown, Json, and Html reports' {
+        $outDir = Join-Path $script:FixtureRoot 'out'
+        New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+        foreach ($fmt in @('Text', 'Markdown', 'Json', 'Html')) {
+            $dest = Join-Path $outDir ("report" + (Get-FormatExtension -FormatName $fmt))
+            Write-TreeReport -Tree $script:Built.Tree -Stats $script:Built.Stats -FormatName $fmt `
+                -Destination $dest -WithSizes $true -ExcludeNames @('node_modules') -DepthLimit 0
+            Test-Path -LiteralPath $dest | Should -BeTrue
+            (Get-Item -LiteralPath $dest).Length | Should -BeGreaterThan 20
+        }
+
+        $json = Get-Content -LiteralPath (Join-Path $outDir 'report.json') -Raw | ConvertFrom-Json
+        $json.summary.folderCount | Should -BeGreaterThan 0
+        $json.tree.name | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'CLI non-interactive entry' {
+    It 'generates a markdown report via -File invocation' {
+        $out = Join-Path $script:FixtureRoot 'cli-tree.md'
+        $psiArgs = @(
+            '-NoProfile'
+            '-ExecutionPolicy', 'Bypass'
+            '-File', $script:ToolPath
+            '-NonInteractive'
+            '-Path', $script:FixtureRoot
+            '-OutputPath', $out
+            '-Format', 'Markdown'
+            '-Exclude', 'node_modules,.git'
+            '-MaxDepth', '2'
+            '-ShowSizes'
+        )
+        $proc = Start-Process -FilePath $script:ShellPath -ArgumentList $psiArgs -Wait -PassThru -NoNewWindow
+        $proc.ExitCode | Should -Be 0
+        Test-Path -LiteralPath $out | Should -BeTrue
+        $raw = Get-Content -LiteralPath $out -Raw
+        $raw | Should -Match 'Windows Visual Directory Tree Generator'
+        $raw | Should -Match 'Excluded \| node_modules'
+        # Excluded folders must not appear as tree entries.
+        $raw | Should -Not -Match '(?m)^[│ ]*(├──|└──) node_modules\b'
+    }
+}
