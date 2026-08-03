@@ -44,7 +44,22 @@ Describe 'Get-NormalizedExcludeList' {
     }
 
     It 'returns empty for blank input' {
-        @(Get-NormalizedExcludeList -Names @('', '  ')) | Should -HaveCount 0
+        [string[]]$result = Get-NormalizedExcludeList -Names @('', '  ')
+        $result.Count | Should -Be 0
+    }
+
+    It 'preserves an empty string[] under StrictMode Count checks' {
+        Set-StrictMode -Version Latest
+        [string[]]$exclude = Get-NormalizedExcludeList -Names @('')
+        { $null = $exclude.Count } | Should -Not -Throw
+        $exclude.Count | Should -Be 0
+        $exclude -is [string[]] | Should -BeTrue
+
+        # Mirrors the wizard review line that previously crashed on console-only + no excludes.
+        $config = [ordered]@{ Exclude = $exclude; Formats = @('Console') }
+        $excludeList = @($config.Exclude)
+        $label = if ($excludeList.Count -gt 0) { $excludeList -join ', ' } else { '(none)' }
+        $label | Should -Be '(none)'
     }
 }
 
@@ -169,7 +184,8 @@ Describe 'CLI non-interactive entry' {
             '-Path', $script:FixtureRoot
             '-OutputPath', $out
             '-Format', 'Markdown'
-            '-Exclude', 'node_modules,.git'
+            # Single exclude token: commas inside Start-Process ArgumentList are unreliable.
+            '-Exclude', 'node_modules'
             '-MaxDepth', '2'
             '-ShowSizes'
         )
