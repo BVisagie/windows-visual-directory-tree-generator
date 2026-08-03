@@ -133,6 +133,29 @@ Describe 'Tree rendering' {
     }
 }
 
+Describe 'Format selection helpers' {
+    It 'treats empty selection as Console only' {
+        Get-NormalizedFormatList -Formats @() | Should -Be @('Console')
+        Get-NormalizedFormatList -Formats @('', '  ') | Should -Be @('Console')
+    }
+
+    It 'accepts multi-format lists and splits commas' {
+        $result = Get-NormalizedFormatList -Formats @('Text,Markdown', 'Html')
+        $result | Should -Be @('Text', 'Markdown', 'Html')
+        (Get-FileFormatList -Formats $result) | Should -Be @('Text', 'Markdown', 'Html')
+    }
+
+    It 'resolves one output path per file format' {
+        $dir = Join-Path $script:FixtureRoot 'multi-out'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $map = Resolve-OutputPathMap -FileFormats @('Text', 'Json') -OutputPath $dir
+        $map.Keys | Should -Contain 'Text'
+        $map.Keys | Should -Contain 'Json'
+        $map['Text'] | Should -Match '\.txt$'
+        $map['Json'] | Should -Match '\.json$'
+    }
+}
+
 Describe 'CLI non-interactive entry' {
     It 'generates a markdown report via -File invocation' {
         $out = Join-Path $script:FixtureRoot 'cli-tree.md'
@@ -156,5 +179,47 @@ Describe 'CLI non-interactive entry' {
         $raw | Should -Match 'Excluded \| node_modules'
         # Excluded folders must not appear as tree entries.
         $raw | Should -Not -Match '(?m)^[│ ]*(├──|└──) node_modules\b'
+    }
+
+    It 'writes multiple formats from one run' {
+        $base = Join-Path $script:FixtureRoot 'multi-report'
+        $psiArgs = @(
+            '-NoProfile'
+            '-ExecutionPolicy', 'Bypass'
+            '-File', $script:ToolPath
+            '-NonInteractive'
+            '-Path', $script:FixtureRoot
+            '-OutputPath', $base
+            '-Format', 'Text,Markdown'
+            '-Exclude', 'node_modules'
+            '-MaxDepth', '1'
+        )
+        $proc = Start-Process -FilePath $script:ShellPath -ArgumentList $psiArgs -Wait -PassThru -NoNewWindow
+        $proc.ExitCode | Should -Be 0
+        Test-Path -LiteralPath ($base + '.txt') | Should -BeTrue
+        Test-Path -LiteralPath ($base + '.md') | Should -BeTrue
+    }
+
+    It 'supports console-only output with no files written' {
+        $markerDir = Join-Path $script:FixtureRoot 'console-run'
+        New-Item -ItemType Directory -Path $markerDir -Force | Out-Null
+        Push-Location $markerDir
+        try {
+            $psiArgs = @(
+                '-NoProfile'
+                '-ExecutionPolicy', 'Bypass'
+                '-File', $script:ToolPath
+                '-NonInteractive'
+                '-Path', $script:FixtureRoot
+                '-Format', 'Console'
+                '-MaxDepth', '1'
+            )
+            $proc = Start-Process -FilePath $script:ShellPath -ArgumentList $psiArgs -Wait -PassThru -NoNewWindow
+            $proc.ExitCode | Should -Be 0
+            (Get-ChildItem -LiteralPath $markerDir -File -ErrorAction SilentlyContinue | Measure-Object).Count | Should -Be 0
+        }
+        finally {
+            Pop-Location
+        }
     }
 }

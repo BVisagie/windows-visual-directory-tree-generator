@@ -14,7 +14,9 @@
     Output file path (extension may be adjusted to match -Format).
 
 .PARAMETER Format
-    Output format: Text, Markdown, Json, Html. Default: Text.
+    One or more destinations: Console, Text, Markdown, Json, Html.
+    Use Console alone (or omit file formats) to print without writing files.
+    Default: Text.
 
 .PARAMETER Exclude
     Folder names to exclude (exact name match, case-insensitive).
@@ -38,14 +40,18 @@
     Skip the wizard; require -Path (and optionally other parameters).
 
 .PARAMETER OpenWhenDone
-    Open the generated report after a successful run.
+    Open generated file report(s) after a successful run.
 
 .EXAMPLE
     .\Generate-DirectoryTree.ps1
     Starts the guided setup wizard.
 
 .EXAMPLE
-    .\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Markdown -MaxDepth 3 -Exclude node_modules,.git
+    .\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Markdown,Html -MaxDepth 3 -Exclude node_modules,.git
+
+.EXAMPLE
+    .\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Console -NonInteractive
+    Prints the tree to the console without writing any files.
 
 .NOTES
     Author : Bernard Visagie
@@ -60,8 +66,7 @@ param(
     [string]$OutputPath,
 
     [Parameter()]
-    [ValidateSet('Text', 'Markdown', 'Json', 'Html')]
-    [string]$Format = 'Text',
+    [string[]]$Format = @('Text'),
 
     [Parameter()]
     [string[]]$Exclude = @(),
@@ -178,6 +183,135 @@ function Get-FormatExtension {
     }
 }
 
+function Get-NormalizedFormatList {
+    <#
+    .SYNOPSIS
+        Normalizes format tokens. Empty / blank input means Console only.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([string[]]$Formats)
+
+    $allowed = @('Console', 'Text', 'Markdown', 'Json', 'Html')
+    $parsed = [System.Collections.Generic.List[string]]::new()
+
+    foreach ($item in @($Formats)) {
+        if ($null -eq $item -or [string]::IsNullOrWhiteSpace([string]$item)) { continue }
+        foreach ($part in ([string]$item -split ',')) {
+            $token = $part.Trim()
+            if (-not $token) { continue }
+            $match = $allowed | Where-Object { $_.Equals($token, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+            if (-not $match) {
+                throw ("Unsupported format '{0}'. Use: {1}" -f $token, ($allowed -join ', '))
+            }
+            if (-not $parsed.Contains([string]$match)) {
+                $parsed.Add([string]$match)
+            }
+        }
+    }
+
+    if ($parsed.Count -eq 0) {
+        $parsed.Add('Console')
+    }
+
+    $PSCmdlet.WriteObject([string[]]$parsed.ToArray(), $false)
+}
+
+function Get-FileFormatList {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([string[]]$Formats)
+
+    $files = [System.Collections.Generic.List[string]]::new()
+    foreach ($fmt in @($Formats)) {
+        if ($fmt -and $fmt -ne 'Console') {
+            $files.Add([string]$fmt)
+        }
+    }
+    $PSCmdlet.WriteObject([string[]]$files.ToArray(), $false)
+}
+
+function Test-HasConsoleFormat {
+    param([string[]]$Formats)
+    foreach ($fmt in @($Formats)) {
+        if ($fmt -eq 'Console') { return $true }
+    }
+    return $false
+}
+
+function Resolve-OutputPathMap {
+    <#
+    .SYNOPSIS
+        Maps each file format to a concrete output path.
+    #>
+    [CmdletBinding()]
+    param(
+        [string[]]$FileFormats,
+        [string]$OutputPath
+    )
+
+    $map = [ordered]@{}
+    $formats = [System.Collections.Generic.List[string]]::new()
+    foreach ($fmt in @($FileFormats)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$fmt)) {
+            $formats.Add([string]$fmt)
+        }
+    }
+
+    if ($formats.Count -eq 0) {
+        $PSCmdlet.WriteObject($map, $false)
+        return
+    }
+
+    $baseDir = (Get-Location).Path
+    $baseName = 'visual_directory_structure'
+
+    if ([string]::IsNullOrWhiteSpace($OutputPath)) {
+        foreach ($fmt in $formats) {
+            $map[$fmt] = Join-Path $baseDir ($baseName + (Get-FormatExtension -FormatName $fmt))
+        }
+        $PSCmdlet.WriteObject($map, $false)
+        return
+    }
+
+    $OutputPath = $OutputPath.Trim().Trim('"')
+
+    if (Test-Path -LiteralPath $OutputPath -PathType Container) {
+        foreach ($fmt in $formats) {
+            $map[$fmt] = Join-Path $OutputPath ($baseName + (Get-FormatExtension -FormatName $fmt))
+        }
+        $PSCmdlet.WriteObject($map, $false)
+        return
+    }
+
+    $parent = Split-Path -Parent $OutputPath
+    $leaf = Split-Path -Leaf $OutputPath
+    $leafBase = [IO.Path]::GetFileNameWithoutExtension($leaf)
+    if ([string]::IsNullOrWhiteSpace($leafBase)) {
+        $leafBase = $baseName
+    }
+    if ([string]::IsNullOrWhiteSpace($parent)) {
+        $parent = $baseDir
+    }
+
+    if ($formats.Count -eq 1) {
+        $fmt = $formats[0]
+        $ext = Get-FormatExtension -FormatName $fmt
+        $candidate = $OutputPath
+        if ([IO.Path]::GetExtension($candidate) -ne $ext) {
+            $candidate = Join-Path $parent ($leafBase + $ext)
+        }
+        $map[$fmt] = $candidate
+        $PSCmdlet.WriteObject($map, $false)
+        return
+    }
+
+    foreach ($fmt in $formats) {
+        $map[$fmt] = Join-Path $parent ($leafBase + (Get-FormatExtension -FormatName $fmt))
+    }
+    $PSCmdlet.WriteObject($map, $false)
+}
+
 function Get-NormalizedExcludeList {
     param([string[]]$Names)
     if (-not $Names) { return @() }
@@ -196,7 +330,7 @@ function Test-IsExcluded {
         [string]$Name,
         [string[]]$ExcludeNames
     )
-    if (-not $ExcludeNames -or $ExcludeNames.Count -eq 0) { return $false }
+    if (@($ExcludeNames).Count -eq 0) { return $false }
     foreach ($ex in $ExcludeNames) {
         if ($Name.Equals($ex, [StringComparison]::OrdinalIgnoreCase)) {
             return $true
@@ -452,7 +586,7 @@ function ConvertTo-MarkdownDocument {
     if ($DepthLimit -gt 0) {
         [void]$sb.AppendLine("| Depth limit | $DepthLimit |")
     }
-    if ($ExcludeNames.Count -gt 0) {
+    if (@($ExcludeNames).Count -gt 0) {
         [void]$sb.AppendLine("| Excluded | $($ExcludeNames -join ', ') |")
     }
     [void]$sb.AppendLine()
@@ -488,7 +622,7 @@ function ConvertTo-TextDocument {
     if ($DepthLimit -gt 0) {
         [void]$sb.AppendLine(("Depth limit: {0}" -f $DepthLimit))
     }
-    if ($ExcludeNames.Count -gt 0) {
+    if (@($ExcludeNames).Count -gt 0) {
         [void]$sb.AppendLine(("Excluded folders: {0}" -f ($ExcludeNames -join ', ')))
     }
     if ($Stats.SkippedFolders -gt 0) {
@@ -566,7 +700,7 @@ function ConvertTo-HtmlDocument {
     }
 
     $treeText = (ConvertTo-AsciiTreeLines -Tree $Tree -WithSizes $WithSizes) -join "`n"
-    $excludeText = if ($ExcludeNames.Count -gt 0) { ($ExcludeNames -join ', ') } else { '-' }
+    $excludeText = if (@($ExcludeNames).Count -gt 0) { ($ExcludeNames -join ', ') } else { '-' }
     $sizeRow = if ($WithSizes) {
         "<tr><th>Total size</th><td>$(ConvertTo-HtmlEncoded (Format-ByteSize -Bytes $Stats.TotalBytes))</td></tr>"
     }
@@ -675,18 +809,21 @@ function ConvertTo-HtmlDocument {
 "@
 }
 
-function Write-TreeReport {
+function Get-ReportContent {
     param(
         [object]$Tree,
         [hashtable]$Stats,
         [string]$FormatName,
-        [string]$Destination,
         [bool]$WithSizes,
         [string[]]$ExcludeNames,
         [int]$DepthLimit
     )
 
-    $content = switch ($FormatName) {
+    switch ($FormatName) {
+        'Console' {
+            ConvertTo-TextDocument -Tree $Tree -Stats $Stats -WithSizes $WithSizes `
+                -ExcludeNames $ExcludeNames -DepthLimit $DepthLimit
+        }
         'Text' {
             ConvertTo-TextDocument -Tree $Tree -Stats $Stats -WithSizes $WithSizes `
                 -ExcludeNames $ExcludeNames -DepthLimit $DepthLimit
@@ -703,7 +840,25 @@ function Write-TreeReport {
             ConvertTo-HtmlDocument -Tree $Tree -Stats $Stats -WithSizes $WithSizes `
                 -ExcludeNames $ExcludeNames -DepthLimit $DepthLimit
         }
+        default {
+            throw ("Unsupported format for content generation: {0}" -f $FormatName)
+        }
     }
+}
+
+function Write-TreeReport {
+    param(
+        [object]$Tree,
+        [hashtable]$Stats,
+        [string]$FormatName,
+        [string]$Destination,
+        [bool]$WithSizes,
+        [string[]]$ExcludeNames,
+        [int]$DepthLimit
+    )
+
+    $content = Get-ReportContent -Tree $Tree -Stats $Stats -FormatName $FormatName `
+        -WithSizes $WithSizes -ExcludeNames $ExcludeNames -DepthLimit $DepthLimit
 
     $dir = Split-Path -Parent $Destination
     if ($dir -and -not (Test-Path -LiteralPath $dir)) {
@@ -714,27 +869,96 @@ function Write-TreeReport {
     [System.IO.File]::WriteAllText($Destination, $content, $utf8NoBom)
 }
 
+function Write-ConsoleReport {
+    param(
+        [object]$Tree,
+        [hashtable]$Stats,
+        [bool]$WithSizes,
+        [string[]]$ExcludeNames,
+        [int]$DepthLimit
+    )
+
+    $content = Get-ReportContent -Tree $Tree -Stats $Stats -FormatName 'Console' `
+        -WithSizes $WithSizes -ExcludeNames $ExcludeNames -DepthLimit $DepthLimit
+
+    Write-Host ''
+    Write-Host $content
+}
+
 #endregion
 
 #region Wizard
 
+function Read-FormatSelection {
+    <#
+    .SYNOPSIS
+        Multi-select output destinations. Empty / 0 => Console only.
+    #>
+    $map = @{
+        '0' = 'Console'
+        '1' = 'Text'
+        '2' = 'Markdown'
+        '3' = 'Json'
+        '4' = 'Html'
+    }
+
+    while ($true) {
+        Write-Host '  Select one or more numbers, comma-separated.' -ForegroundColor DarkGray
+        Write-Host '  0) Console   (print only - no files; alone or with file formats)'
+        Write-Host '  1) Text      (.txt)   - classic tree report'
+        Write-Host '  2) Markdown  (.md)    - great for GitHub / docs'
+        Write-Host '  3) JSON      (.json)  - machine-readable tree'
+        Write-Host '  4) HTML      (.html)  - styled report in a browser'
+        Write-Host '  Tip: leave blank for Text file. Enter 0 for console only.' -ForegroundColor DarkGray
+
+        $raw = Read-Host '  Destinations [1*]'
+        if ([string]::IsNullOrWhiteSpace($raw)) {
+            return @('Text')
+        }
+
+        $tokens = @($raw -split '[, ]+' | Where-Object { $_ -ne '' })
+        if ($tokens.Count -eq 0) {
+            return @('Console')
+        }
+
+        $invalid = @($tokens | Where-Object { -not $map.ContainsKey($_) })
+        if ($invalid.Count -gt 0) {
+            Write-Host ("  Invalid choice(s): {0}. Use 0-4." -f ($invalid -join ', ')) -ForegroundColor Red
+            continue
+        }
+
+        $selected = @(
+            $tokens |
+                ForEach-Object { $map[$_] } |
+                Select-Object -Unique
+        )
+
+        # "None" / only whitespace already handled; if somehow empty, console.
+        if ($selected.Count -eq 0) {
+            return @('Console')
+        }
+        return $selected
+    }
+}
+
 function Invoke-SetupWizard {
     Write-Banner
-    Write-Host 'Welcome. A short setup configures the scan, then the report is written.' -ForegroundColor Gray
+    Write-Host 'Welcome. A short setup configures the scan, then the report is produced.' -ForegroundColor Gray
     Write-Host 'Press Enter to accept defaults shown with *.' -ForegroundColor DarkGray
 
     $totalSteps = 7
     $config = [ordered]@{
         Path          = $null
-        Format        = 'Text'
+        Formats       = @('Text')
         OutputPath    = $null
+        OutputPaths   = @{}
         Exclude       = @()
         MaxDepth      = 0
         ShowSizes     = $false
         IncludeHidden = $false
         FilesOnly     = $false
         DirsOnly      = $false
-        OpenWhenDone  = $true
+        OpenWhenDone  = $false
     }
 
     # Step 1 - path
@@ -754,42 +978,53 @@ function Invoke-SetupWizard {
         Write-Host '  That path is not an existing directory. Try again.' -ForegroundColor Red
     }
 
-    # Step 2 - format
-    Write-StepHeader -Step 2 -Total $totalSteps -Title 'Output format'
-    Write-Host '  1) Text      (.txt)      - classic tree report'
-    Write-Host '  2) Markdown  (.md)       - great for GitHub / docs'
-    Write-Host '  3) JSON      (.json)     - machine-readable tree'
-    Write-Host '  4) HTML      (.html)     - styled report in a browser'
-    $formatChoice = Read-Choice -Prompt '  Choose' -Valid @('1', '2', '3', '4') -Default '1'
-    $config.Format = @{
-        '1' = 'Text'
-        '2' = 'Markdown'
-        '3' = 'Json'
-        '4' = 'Html'
-    }[$formatChoice]
+    # Step 2 - destinations (multi-select)
+    Write-StepHeader -Step 2 -Total $totalSteps -Title 'Output destinations'
+    $config.Formats = Read-FormatSelection
+    $fileFormats = Get-FileFormatList -Formats $config.Formats
+    $wantsConsole = Test-HasConsoleFormat -Formats $config.Formats
 
-    # Step 3 - output path
-    Write-StepHeader -Step 3 -Total $totalSteps -Title 'Output file'
-    $ext = Get-FormatExtension -FormatName $config.Format
-    $defaultOut = Join-Path (Get-Location).Path ("visual_directory_structure{0}" -f $ext)
-    Write-Host ("  Default: {0}" -f $defaultOut) -ForegroundColor DarkGray
-    $outInput = Read-Host '  Output path (Enter for default)'
-    if ([string]::IsNullOrWhiteSpace($outInput)) {
-        $config.OutputPath = $defaultOut
+    # Step 3 - output path (skipped for console-only)
+    Write-StepHeader -Step 3 -Total $totalSteps -Title 'Output location'
+    if ($fileFormats.Count -eq 0) {
+        Write-Host '  Console only selected - no files will be written.' -ForegroundColor DarkGray
+        $config.OutputPath = $null
+        $config.OutputPaths = @{}
     }
     else {
-        $outInput = $outInput.Trim().Trim('"')
-        if (Test-Path -LiteralPath $outInput -PathType Container) {
-            $config.OutputPath = Join-Path $outInput ("visual_directory_structure{0}" -f $ext)
+        if ($fileFormats.Count -eq 1) {
+            $ext = Get-FormatExtension -FormatName $fileFormats[0]
+            $defaultOut = Join-Path (Get-Location).Path ("visual_directory_structure{0}" -f $ext)
+            Write-Host ("  Writing: {0}" -f ($fileFormats -join ', ')) -ForegroundColor DarkGray
+            Write-Host ("  Default file: {0}" -f $defaultOut) -ForegroundColor DarkGray
+            Write-Host '  Enter a file path, or a folder to place the default filename there.' -ForegroundColor DarkGray
         }
         else {
-            $config.OutputPath = $outInput
+            $defaultOut = Join-Path (Get-Location).Path 'visual_directory_structure'
+            Write-Host ("  Writing: {0}" -f ($fileFormats -join ', ')) -ForegroundColor DarkGray
+            Write-Host ("  Default base: {0}.<ext> (one file per format)" -f $defaultOut) -ForegroundColor DarkGray
+            Write-Host '  Enter a folder, or a base path without worrying about the extension.' -ForegroundColor DarkGray
         }
-    }
-    # Ensure extension matches format
-    $desiredExt = Get-FormatExtension -FormatName $config.Format
-    if ([IO.Path]::GetExtension($config.OutputPath) -ne $desiredExt) {
-        $config.OutputPath = [IO.Path]::ChangeExtension($config.OutputPath, $desiredExt)
+
+        $outInput = Read-Host '  Output path (Enter for default)'
+        if ([string]::IsNullOrWhiteSpace($outInput)) {
+            $config.OutputPath = $null
+        }
+        else {
+            $config.OutputPath = $outInput.Trim().Trim('"')
+        }
+        $config.OutputPaths = Resolve-OutputPathMap -FileFormats $fileFormats -OutputPath $config.OutputPath
+
+        Write-Host '  Planned files:' -ForegroundColor DarkGray
+        foreach ($fmt in $config.OutputPaths.Keys) {
+            Write-Host ("    {0,-9} -> {1}" -f $fmt, $config.OutputPaths[$fmt]) -ForegroundColor DarkGray
+        }
+
+        if (-not $wantsConsole) {
+            if (Read-YesNo -Prompt '  Also print the tree to the console?' -Default $false) {
+                $config.Formats = @('Console') + @($config.Formats)
+            }
+        }
     }
 
     # Step 4 - excludes
@@ -830,11 +1065,20 @@ function Invoke-SetupWizard {
 
     # Step 7 - review & confirm
     Write-StepHeader -Step 7 -Total $totalSteps -Title 'Review & confirm'
+    $fileFormats = Get-FileFormatList -Formats $config.Formats
+    $wantsConsole = Test-HasConsoleFormat -Formats $config.Formats
     Write-Host ''
     Write-Host '  Configuration' -ForegroundColor Cyan
     Write-Host ("    Path           : {0}" -f $config.Path)
-    Write-Host ("    Format         : {0}" -f $config.Format)
-    Write-Host ("    Output         : {0}" -f $config.OutputPath)
+    Write-Host ("    Destinations   : {0}" -f ($config.Formats -join ', '))
+    if ($fileFormats.Count -eq 0) {
+        Write-Host '    Output files   : (none - console only)'
+    }
+    else {
+        foreach ($fmt in $config.OutputPaths.Keys) {
+            Write-Host ("    Output {0,-7}: {1}" -f $fmt, $config.OutputPaths[$fmt])
+        }
+    }
     Write-Host ("    Exclude        : {0}" -f $(if ($config.Exclude.Count) { $config.Exclude -join ', ' } else { '(none)' }))
     Write-Host ("    Max depth      : {0}" -f $(if ($config.MaxDepth -eq 0) { 'unlimited' } else { $config.MaxDepth }))
     Write-Host ("    Show sizes     : {0}" -f $config.ShowSizes)
@@ -845,11 +1089,17 @@ function Invoke-SetupWizard {
 
     if (-not (Read-YesNo -Prompt '  Generate report now?' -Default $true)) {
         Write-Host ''
-        Write-Host 'Cancelled. No files were written.' -ForegroundColor Yellow
+        Write-Host 'Cancelled. Nothing was written.' -ForegroundColor Yellow
         return $null
     }
 
-    $config.OpenWhenDone = Read-YesNo -Prompt '  Open the report when finished?' -Default ($config.Format -eq 'Html')
+    if ($fileFormats.Count -gt 0) {
+        $defaultOpen = $fileFormats -contains 'Html'
+        $config.OpenWhenDone = Read-YesNo -Prompt '  Open output file(s) when finished?' -Default $defaultOpen
+    }
+    else {
+        $config.OpenWhenDone = $false
+    }
     return $config
 }
 
@@ -863,6 +1113,21 @@ function Invoke-DirectoryTreeGenerator {
     Write-Host ''
     Write-Host 'Running scan...' -ForegroundColor Cyan
 
+    # Do not wrap these helpers in @() - they already return a single string[] / map
+    # via WriteObject(-enumerate:$false). Extra @() would nest them.
+    [string[]]$formats = Get-NormalizedFormatList -Formats @($Config.Formats)
+    [string[]]$fileFormats = Get-FileFormatList -Formats $formats
+    $wantsConsole = Test-HasConsoleFormat -Formats $formats
+
+    $existingPaths = $Config['OutputPaths']
+    $existingCount = 0
+    if ($null -ne $existingPaths -and $existingPaths -is [System.Collections.IDictionary]) {
+        $existingCount = @($existingPaths.Keys).Count
+    }
+    if ($existingCount -eq 0) {
+        $Config['OutputPaths'] = Resolve-OutputPathMap -FileFormats $fileFormats -OutputPath $Config['OutputPath']
+    }
+
     # Default / FilesOnly: files + directory containers.
     # DirsOnly: directories only (ListFiles = $false).
     $listFiles = -not [bool]$Config.DirsOnly
@@ -875,14 +1140,31 @@ function Invoke-DirectoryTreeGenerator {
         -ListFiles $listFiles `
         -CollectSizes ([bool]$Config.ShowSizes)
 
-    Write-TreeReport `
-        -Tree $result.Tree `
-        -Stats $result.Stats `
-        -FormatName $Config.Format `
-        -Destination $Config.OutputPath `
-        -WithSizes ([bool]$Config.ShowSizes) `
-        -ExcludeNames $Config.Exclude `
-        -DepthLimit $Config.MaxDepth
+    if ($wantsConsole) {
+        Write-ConsoleReport `
+            -Tree $result.Tree `
+            -Stats $result.Stats `
+            -WithSizes ([bool]$Config.ShowSizes) `
+            -ExcludeNames $Config.Exclude `
+            -DepthLimit $Config.MaxDepth
+    }
+
+    $written = [System.Collections.Generic.List[string]]::new()
+    foreach ($fmt in $fileFormats) {
+        $dest = [string]$Config['OutputPaths'][$fmt]
+        if ([string]::IsNullOrWhiteSpace($dest)) {
+            throw ("No output path resolved for format '{0}'." -f $fmt)
+        }
+        Write-TreeReport `
+            -Tree $result.Tree `
+            -Stats $result.Stats `
+            -FormatName $fmt `
+            -Destination $dest `
+            -WithSizes ([bool]$Config.ShowSizes) `
+            -ExcludeNames $Config.Exclude `
+            -DepthLimit $Config.MaxDepth
+        $written.Add($dest)
+    }
 
     Write-Host ''
     Write-Host 'Done.' -ForegroundColor Green
@@ -891,15 +1173,27 @@ function Invoke-DirectoryTreeGenerator {
     if ($Config.ShowSizes) {
         Write-Host ("  Size    : {0}" -f (Format-ByteSize -Bytes $result.Stats.TotalBytes))
     }
-    Write-Host ("  Output  : {0}" -f $Config.OutputPath)
+    Write-Host ("  Destinations : {0}" -f ($formats -join ', '))
+    if ($written.Count -eq 0) {
+        Write-Host '  Output files : (none - console only)'
+    }
+    else {
+        foreach ($path in $written) {
+            Write-Host ("  Wrote   : {0}" -f $path)
+        }
+    }
     Write-Host ''
 
-    if ($Config.OpenWhenDone -and (Test-Path -LiteralPath $Config.OutputPath)) {
-        try {
-            Invoke-Item -LiteralPath $Config.OutputPath
-        }
-        catch {
-            Write-Warning ("Could not open output: {0}" -f $_.Exception.Message)
+    if ($Config.OpenWhenDone) {
+        foreach ($path in $written) {
+            if (Test-Path -LiteralPath $path) {
+                try {
+                    Invoke-Item -LiteralPath $path
+                }
+                catch {
+                    Write-Warning ("Could not open output '{0}': {1}" -f $path, $_.Exception.Message)
+                }
+            }
         }
     }
 
@@ -933,22 +1227,16 @@ function Main {
     }
 
     $resolvedPath = (Resolve-Path -LiteralPath $Path).Path
-    $ext = Get-FormatExtension -FormatName $Format
-    if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-        $OutputPath = Join-Path (Get-Location).Path ("visual_directory_structure{0}" -f $ext)
-    }
-    elseif (Test-Path -LiteralPath $OutputPath -PathType Container) {
-        $OutputPath = Join-Path $OutputPath ("visual_directory_structure{0}" -f $ext)
-    }
-    if ([IO.Path]::GetExtension($OutputPath) -ne $ext) {
-        $OutputPath = [IO.Path]::ChangeExtension($OutputPath, $ext)
-    }
+    [string[]]$formats = Get-NormalizedFormatList -Formats $Format
+    [string[]]$fileFormats = Get-FileFormatList -Formats $formats
+    $outputPaths = Resolve-OutputPathMap -FileFormats $fileFormats -OutputPath $OutputPath
 
     $config = @{
         Path          = $resolvedPath
-        Format        = $Format
+        Formats       = $formats
         OutputPath    = $OutputPath
-        Exclude       = Get-NormalizedExcludeList -Names $Exclude
+        OutputPaths   = $outputPaths
+        Exclude       = @(Get-NormalizedExcludeList -Names $Exclude)
         MaxDepth      = $MaxDepth
         ShowSizes     = [bool]$ShowSizes
         IncludeHidden = [bool]$IncludeHidden
@@ -974,6 +1262,9 @@ if (-not $script:SkipMain) {
     catch {
         Write-Host ''
         Write-Host ("[ERROR] {0}" -f $_.Exception.Message) -ForegroundColor Red
+        if ($env:WVDTG_DEBUG -eq '1') {
+            Write-Host $_.ScriptStackTrace -ForegroundColor DarkYellow
+        }
         if ($NonInteractive) {
             exit 1
         }

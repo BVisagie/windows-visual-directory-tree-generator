@@ -38,7 +38,7 @@ That's the entire setup. There is no installer, runtime download, or configurati
 | Exclusions | Exact folder-name match (case-insensitive); spaces allowed in the list |
 | Depth control | Unlimited or capped (`MaxDepth`) |
 | Sizes & dates | Optional human-readable sizes; timestamps in JSON/HTML metadata |
-| Formats | Text · Markdown · JSON · HTML |
+| Destinations | Multi-select Text · Markdown · JSON · HTML · **Console** (no files) |
 | Hidden items | Optional include of hidden/system files and folders |
 | Scriptable | Full parameter surface for automation (`-NonInteractive`) |
 
@@ -48,8 +48,8 @@ That's the entire setup. There is no installer, runtime download, or configurati
 
 ```text
 [1/7] Directory to scan
-[2/7] Output format          Text* / Markdown / JSON / HTML
-[3/7] Output file            default: visual_directory_structure.<ext>
+[2/7] Output destinations    multi-select: 0=Console, 1=Text*, 2=Markdown, 3=JSON, 4=HTML
+[3/7] Output location        skipped for console-only; otherwise file/folder/base path
 [4/7] Folders to exclude     e.g. node_modules, .git, bin
 [5/7] Maximum depth          0* = unlimited
 [6/7] Scan options           sizes, hidden, listing mode
@@ -61,14 +61,22 @@ That's the entire setup. There is no installer, runtime download, or configurati
 ## Scripted example
 
 ```powershell
+# Multiple files in one run
 pwsh -File .\src\Generate-DirectoryTree.ps1 `
   -NonInteractive `
   -Path 'C:\Users\You\Documents\Project' `
-  -Format Html `
+  -Format Markdown,Html `
   -Exclude node_modules,.git `
   -MaxDepth 5 `
   -ShowSizes `
   -OpenWhenDone
+
+# Console only (no files written)
+pwsh -File .\src\Generate-DirectoryTree.ps1 `
+  -NonInteractive `
+  -Path 'C:\Users\You\Documents\Project' `
+  -Format Console `
+  -MaxDepth 3
 ```
 
 See [docs/USAGE.md](docs/USAGE.md) for the full parameter reference.
