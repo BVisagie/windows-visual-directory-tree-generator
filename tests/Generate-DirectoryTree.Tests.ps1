@@ -1,7 +1,7 @@
-#Requires -Version 5.1
+#Requires -Version 7.0
 <#
 .SYNOPSIS
-    Pester tests for the Windows Visual Directory Tree Generator.
+    Pester tests for the Windows Visual Directory Tree Generator (PowerShell 7+).
 #>
 
 BeforeAll {

@@ -44,19 +44,21 @@
     Open generated file report(s) after a successful run.
 
 .EXAMPLE
-    .\Generate-DirectoryTree.ps1
-    Starts the guided setup wizard.
+    pwsh -File .\src\Generate-DirectoryTree.ps1
+    Starts the guided setup wizard (or double-click Generate-DirectoryTree.bat).
 
 .EXAMPLE
-    .\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Markdown,Html -MaxDepth 3 -Exclude node_modules,.git
+    pwsh -File .\src\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Markdown,Html -MaxDepth 3 -Exclude node_modules,.git
 
 .EXAMPLE
-    .\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Console -NonInteractive
+    pwsh -File .\src\Generate-DirectoryTree.ps1 -Path C:\Projects -Format Console -NonInteractive
     Prints the tree to the console without writing any files.
 
 .NOTES
-    Author : Bernard Visagie
-    License: MIT
+    Requires : PowerShell 7+ (pwsh). Windows PowerShell 5.1 is not supported.
+    Author   : Bernard Visagie
+    License  : MIT
+    Download : https://aka.ms/powershell
 #>
 [CmdletBinding()]
 param(
