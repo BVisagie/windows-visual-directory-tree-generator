@@ -140,3 +140,4 @@ When multiple file formats are selected, `-OutputPath` is treated as a folder or
 | Version older than 7 | Upgrade from the same download link |
 | Main script never starts | Read the launcher preflight message; it intentionally blocks until `pwsh` 7+ is available |
 | Execution policy errors when calling the `.ps1` directly | Prefer the `.bat`, or run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
+| Access denied while scanning | Unreadable folders are skipped when possible; the summary shows how many were inaccessible. Restart the wizard, exclude the locked folder, reduce Max depth, or retry as Administrator |

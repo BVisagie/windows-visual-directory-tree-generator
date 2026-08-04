@@ -372,10 +372,18 @@ function Test-IsExcluded {
 #region Tree engine
 
 function Get-ChildEntries {
+    [CmdletBinding()]
     param(
         [string]$DirectoryPath,
         [bool]$IncludeHiddenItems
     )
+
+    $empty = @{
+        Directories = @()
+        Files       = @()
+        AccessError = $null
+    }
+
     $force = @{}
     if ($IncludeHiddenItems) {
         $force['Force'] = $true
@@ -385,8 +393,10 @@ function Get-ChildEntries {
         $items = @(Get-ChildItem -LiteralPath $DirectoryPath -ErrorAction Stop @force)
     }
     catch {
+        $empty.AccessError = $_.Exception.Message
         Write-Warning ("Cannot read '{0}': {1}" -f $DirectoryPath, $_.Exception.Message)
-        return @()
+        # Always return the same shape so StrictMode callers can use .Directories / .Files.
+        return $empty
     }
 
     if (-not $IncludeHiddenItems) {
@@ -398,7 +408,11 @@ function Get-ChildEntries {
 
     $dirs = @($items | Where-Object { $_.PSIsContainer } | Sort-Object Name)
     $files = @($items | Where-Object { -not $_.PSIsContainer } | Sort-Object Name)
-    return @{ Directories = $dirs; Files = $files }
+    return @{
+        Directories = $dirs
+        Files       = $files
+        AccessError = $null
+    }
 }
 
 function New-TreeNode {
@@ -436,14 +450,15 @@ function Get-DirectoryTree {
     $resolved = (Resolve-Path -LiteralPath $RootPath).Path
     $rootInfo = Get-Item -LiteralPath $resolved
     $stats = [ordered]@{
-        FolderCount     = 0
-        FileCount       = 0
-        TotalBytes      = [long]0
-        SkippedFolders  = 0
-        Errors          = 0
-        RootPath        = $resolved
-        GeneratedAt     = Get-Date
-        MaxDepthReached = 0
+        FolderCount          = 0
+        FileCount            = 0
+        TotalBytes           = [long]0
+        SkippedFolders       = 0
+        Errors               = 0
+        InaccessibleFolders  = 0
+        RootPath             = $resolved
+        GeneratedAt          = Get-Date
+        MaxDepthReached      = 0
     }
 
     $root = New-TreeNode -Name $rootInfo.Name -FullPath $resolved -Kind 'Root' `
@@ -467,6 +482,17 @@ function Get-DirectoryTree {
         }
 
         $entries = Get-ChildEntries -DirectoryPath $DirectoryPath -IncludeHiddenItems $IncludeHiddenItems
+        if ($null -eq $entries -or -not ($entries -is [hashtable] -or $entries -is [System.Collections.IDictionary])) {
+            $stats.Errors++
+            $stats.InaccessibleFolders++
+            return
+        }
+        if ($entries.AccessError) {
+            $stats.Errors++
+            $stats.InaccessibleFolders++
+            return
+        }
+
         $childDirs = @($entries.Directories)
         $childFiles = @($entries.Files)
 
@@ -614,6 +640,9 @@ function ConvertTo-MarkdownDocument {
     if ($DepthLimit -gt 0) {
         [void]$sb.AppendLine("| Depth limit | $DepthLimit |")
     }
+    if ($Stats.InaccessibleFolders -gt 0) {
+        [void]$sb.AppendLine("| Inaccessible folders | $($Stats.InaccessibleFolders) |")
+    }
     if (@($ExcludeNames).Count -gt 0) {
         [void]$sb.AppendLine("| Excluded | $($ExcludeNames -join ', ') |")
     }
@@ -655,6 +684,9 @@ function ConvertTo-TextDocument {
     }
     if ($Stats.SkippedFolders -gt 0) {
         [void]$sb.AppendLine(("Skipped folders: {0}" -f $Stats.SkippedFolders))
+    }
+    if ($Stats.InaccessibleFolders -gt 0) {
+        [void]$sb.AppendLine(("Inaccessible folders: {0}" -f $Stats.InaccessibleFolders))
     }
     [void]$sb.AppendLine($line)
     [void]$sb.AppendLine('')
@@ -705,7 +737,9 @@ function ConvertTo-JsonDocument {
             maxDepthReached = $Stats.MaxDepthReached
             depthLimit      = $DepthLimit
             excluded        = @($ExcludeNames)
-            skippedFolders  = $Stats.SkippedFolders
+            skippedFolders       = $Stats.SkippedFolders
+            inaccessibleFolders  = $Stats.InaccessibleFolders
+            errors               = $Stats.Errors
         }
         tree      = Convert-Node -Node $Tree
     }
@@ -1308,6 +1342,9 @@ function Invoke-DirectoryTreeGenerator {
         Write-Host ("  Size    : {0}" -f (Format-ByteSize -Bytes $result.Stats.TotalBytes))
     }
     Write-Host ("  Destinations : {0}" -f ($formats -join ', '))
+    if ($result.Stats.InaccessibleFolders -gt 0) {
+        Write-Host ("  Inaccessible : {0} folder(s) skipped (access denied or unreadable)" -f $result.Stats.InaccessibleFolders) -ForegroundColor Yellow
+    }
     if ($written.Count -eq 0 -and $skipped.Count -eq 0) {
         Write-Host '  Output files : (none - console only)'
     }
@@ -1346,20 +1383,40 @@ function Main {
 
     if ($isInteractive) {
         while ($true) {
-            $wizardConfig = Invoke-SetupWizard
-            if ($null -eq $wizardConfig) {
-                $action = Read-PostRunAction -Headline 'Wizard cancelled.'
+            try {
+                $wizardConfig = Invoke-SetupWizard
+                if ($null -eq $wizardConfig) {
+                    $action = Read-PostRunAction -Headline 'Wizard cancelled.'
+                    if ($action -eq 'R') { continue }
+                    break
+                }
+
+                $wizardConfig['InteractiveConfirm'] = $true
+                $wizardConfig['ForceOverwrite'] = $false
+                Invoke-DirectoryTreeGenerator -Config $wizardConfig | Out-Null
+
+                $action = Read-PostRunAction -Headline 'Finished.'
                 if ($action -eq 'R') { continue }
                 break
             }
+            catch {
+                Write-Host ''
+                Write-Host ("[ERROR] {0}" -f $_.Exception.Message) -ForegroundColor Red
+                if ($env:WVDTG_DEBUG -eq '1') {
+                    Write-Host $_.ScriptStackTrace -ForegroundColor DarkYellow
+                }
 
-            $wizardConfig['InteractiveConfirm'] = $true
-            $wizardConfig['ForceOverwrite'] = $false
-            Invoke-DirectoryTreeGenerator -Config $wizardConfig | Out-Null
+                Write-Host ''
+                Write-Host 'The scan could not finish cleanly.' -ForegroundColor Yellow
+                Write-Host 'Tips:' -ForegroundColor Yellow
+                Write-Host '  - Some folders need admin rights or are locked by another program.' -ForegroundColor DarkGray
+                Write-Host '  - Try excluding locked folders, lowering Max depth, or running as Administrator.' -ForegroundColor DarkGray
+                Write-Host '  - Console-only / a smaller path is useful for a quick retry.' -ForegroundColor DarkGray
 
-            $action = Read-PostRunAction -Headline 'Finished.'
-            if ($action -eq 'R') { continue }
-            break
+                $action = Read-PostRunAction -Headline 'You can restart the wizard or exit.'
+                if ($action -eq 'R') { continue }
+                break
+            }
         }
         exit 0
     }

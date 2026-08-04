@@ -134,6 +134,7 @@ No multi-OS matrix or packaging pipeline — quality gates matched to a Windows 
 | Launcher says version is too old | Upgrade PowerShell 7 from the same download link |
 | Script blocked by execution policy | Use the `.bat` launcher, or run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
 | Double-click closes immediately after an error | Read the message in the window; press a key after reviewing it |
+| Access denied / cannot read a folder during scan | The scan continues when possible and reports inaccessible folders. Restart the wizard, exclude that folder, lower Max depth, or run as Administrator |
 
 ---
 

@@ -116,6 +116,42 @@ Describe 'Get-DirectoryTree' {
         $kinds = Get-AllKinds -Node $result.Tree
         $kinds | Should -Not -Contain 'File'
     }
+
+    It 'survives inaccessible child folders without crashing' {
+        $deniedRoot = Join-Path $script:FixtureRoot 'denied-root'
+        $locked = Join-Path $deniedRoot 'locked'
+        $open = Join-Path $deniedRoot 'open'
+        New-Item -ItemType Directory -Path $locked -Force | Out-Null
+        New-Item -ItemType Directory -Path $open -Force | Out-Null
+        Set-Content -Path (Join-Path $open 'ok.txt') -Value 'ok' -Encoding UTF8
+
+        try {
+            if ($IsWindows) {
+                # Best-effort lock simulation; if ACL change is unsupported, skip gracefully.
+                icacls $locked /deny "${env:USERNAME}:(OI)(CI)F" 2>$null | Out-Null
+            }
+            else {
+                chmod 000 $locked
+            }
+
+            Set-StrictMode -Version Latest
+            $result = Get-DirectoryTree -RootPath $deniedRoot -ExcludeNames @() -DepthLimit 0 `
+                -IncludeHiddenItems $true -ListFiles $true -CollectSizes $false
+
+            $names = @($result.Tree.Children | ForEach-Object { $_.Name })
+            $names | Should -Contain 'open'
+            $result.Stats.InaccessibleFolders | Should -BeGreaterOrEqual 1
+            $result.Stats.FileCount | Should -BeGreaterOrEqual 1
+        }
+        finally {
+            if ($IsWindows) {
+                icacls $locked /remove:d "${env:USERNAME}" 2>$null | Out-Null
+            }
+            else {
+                chmod 755 $locked 2>$null
+            }
+        }
+    }
 }
 
 Describe 'Tree rendering' {
