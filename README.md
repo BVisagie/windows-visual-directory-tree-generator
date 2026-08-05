@@ -44,6 +44,28 @@ That's the entire setup.
 
 ---
 
+## Screenshots
+
+### 1. Guided setup wizard
+
+Configure the path, destinations, excludes, depth, and scan options, then review before generating.
+
+![Guided setup wizard showing all seven configuration steps and the final review](docs/images/step-1-options.png)
+
+### 2. Console tree output
+
+Progress updates while scanning, then a sized directory tree written to the console.
+
+![Console scan progress and visual directory tree with file and folder sizes](docs/images/step-2-scanning.png)
+
+### 3. Finished — restart or exit
+
+After the summary, choose **R)** to run the wizard again or **X)** to exit.
+
+![Done summary with Restart wizard or Exit choices](docs/images/step-3-finished.png)
+
+---
+
 ## What you get
 
 | Capability | Detail |
@@ -71,6 +93,7 @@ That's the entire setup.
 [5/7] Maximum depth          0* = unlimited
 [6/7] Scan options           sizes, hidden, listing mode
 [7/7] Review & confirm       summary → generate → optional open
+Afterward:               R = restart wizard · X = exit
 ```
 
 ---
@@ -107,6 +130,7 @@ Generate-DirectoryTree.bat       Double-click launcher + PowerShell 7 preflight
 src/Generate-DirectoryTree.ps1   Core engine + wizard (requires pwsh 7+)
 tests/                           Pester tests
 docs/USAGE.md                    Detailed usage and parameters
+docs/images/                     README screenshots
 .github/workflows/ci.yml         Windows CI (analyze + test + launcher gate)
 LICENSE                          MIT
 ```
