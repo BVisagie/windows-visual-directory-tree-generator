@@ -50,19 +50,19 @@ That's the entire setup.
 
 Configure the path, destinations, excludes, depth, and scan options, then review before generating.
 
-![Guided setup wizard showing all seven configuration steps and the final review](docs/images/step-1-options.png)
+<img src="docs/images/step-1-options.png" alt="Guided setup wizard showing all seven configuration steps and the final review" width="720" />
 
 ### 2. Console tree output
 
 Progress updates while scanning, then a sized directory tree written to the console.
 
-![Console scan progress and visual directory tree with file and folder sizes](docs/images/step-2-scanning.png)
+<img src="docs/images/step-2-scanning.png" alt="Console scan progress and visual directory tree with file and folder sizes" width="720" />
 
 ### 3. Finished — restart or exit
 
 After the summary, choose **R)** to run the wizard again or **X)** to exit.
 
-![Done summary with Restart wizard or Exit choices](docs/images/step-3-finished.png)
+<img src="docs/images/step-3-finished.png" alt="Done summary with Restart wizard or Exit choices" width="720" />
 
 ---
 
